@@ -40,6 +40,8 @@ button.danger{color:var(--bad)}
 .row{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .row>*{min-width:0;overflow-wrap:anywhere}
 .soft{color:var(--soft);font-size:.85rem}
+label.check{display:flex;align-items:center;gap:10px;min-height:44px;font-size:1rem;color:var(--ink)}
+label.check input{width:22px;height:22px;min-height:0;flex:none;margin:0;accent-color:var(--accent)}
 .sizes{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .sizes label{text-align:center;margin:0;font-weight:700}
 .sizes input{text-align:center;padding:8px 2px}
@@ -115,7 +117,8 @@ function calcular(p){
   const dtf = p.dtfModo === 'total' ? num(p.dtfPrecio) : num(p.metros) * num(p.dtfPrecio);
   const envRem = reparto(p.envRem, p.envRemCant, cant), envDtf = reparto(p.envDtf, p.envDtfMts, num(p.metros));
   const otros = num(p.otros), venta = num(p.venta), costo = remeras + dtf + envRem + envDtf + otros;
-  return {cant, porTalle, remeras, dtf, envRem, envDtf, otros, venta, costo, faltan:[...faltan],
+  const sena = num(p.sena), cobrado = p.cobrado ? Math.max(venta, sena) : sena, saldo = p.cobrado ? 0 : Math.max(0, venta - sena);
+  return {sena, cobrado, saldo, cant, porTalle, remeras, dtf, envRem, envDtf, otros, venta, costo, faltan:[...faltan],
     bruta: venta - remeras - dtf, neta: venta - costo, completo: venta > 0 && cant > 0 && !faltan.size};
 }
 
@@ -176,13 +179,19 @@ function render(){
 }
 const lista = c => Object.entries(data[c]).map(([id,d]) => ({id,...d}));
 
+/* Renglón de cobro que se ve en cada pedido de la lista */
+function cobro(r){
+  if (!r.venta && !r.sena) return '';
+  const estado = r.saldo ? `<span class="warn">Falta cobrar <b>${plata(r.saldo)}</b></span>` : r.venta ? '<span class="good"><b>Cobrado</b></span>' : '';
+  return `<div class="row soft"><span>${r.sena ? 'Seña ' + plata(r.sena) : 'Sin seña'}</span>${estado}</div>`;
+}
 function tarjeta(p){
   const r = calcular(p), tarde = p.estado !== 'Entregado' && p.entrega && p.entrega < hoy();
   return `<button class="card order" data-edit="${esc(p.id)}">
   <div class="row"><b>${esc(p.empresa || p.nombre)}</b><span class="pill st-${esc(p.estado)}">${esc(p.estado)}</span></div>
   <div class="row soft"><span>${esc(p.nombre)}</span><span>${r.cant} remeras</span></div>
   <div class="row soft"><span class="${tarde?'bad':''}">Entrega ${fecha(p.entrega)}${tarde?' · atrasado':''}</span>
-  <span>${r.completo ? `Ganancia <b class="${r.neta<0?'bad':'good'}">${plata(r.neta)}</b>` : '<span class="warn">faltan datos</span>'}</span></div></button>`;
+  <span>${r.completo ? `Ganancia <b class="${r.neta<0?'bad':'good'}">${plata(r.neta)}</b>` : '<span class="warn">faltan datos</span>'}</span></div>${cobro(r)}</button>`;
 }
 function vPedidos(){
   const ps = lista('pedidos').filter(p => filtro === 'Todos' || (filtro === 'Entregados') === (p.estado === 'Entregado'))
@@ -196,7 +205,7 @@ function vPedidos(){
 
 function abrir(id, cliente){
   draft = id ? structuredClone(data.pedidos[id]) : {nombre:'',tel:'',empresa:'',telEmpresa:'',fechaPedido:hoy(),entrega:'',estado:'Tomado',
-    items:[{color:'',cant:{}}], precios:{}, metros:'', dtfPrecio:'', dtfModo:'metro', envRem:'', envRemCant:'', envDtf:'', envDtfMts:'', otros:'', venta:'', notas:''};
+    items:[{color:'',cant:{}}], precios:{}, metros:'', dtfPrecio:'', dtfModo:'metro', envRem:'', envRemCant:'', envDtf:'', envDtfMts:'', otros:'', venta:'', sena:'', cobrado:false, notas:''};
   if (cliente) Object.assign(draft, {clienteId:cliente.id, nombre:cliente.nombre, tel:cliente.tel, empresa:cliente.empresa, telEmpresa:cliente.telEmpresa});
   draft.id = id || uid();
   view = 'form'; render(); scrollTo(0,0);
@@ -230,6 +239,8 @@ function vForm(){
    <div class="soft" id="parteDtf"></div></div>
   <div class="card"><h3>Venta</h3>${campo('otros','Otros costos: bolsas, etiquetas, etc. ($)','inputmode="decimal"')}
    ${campo('venta','Precio de venta del pedido completo ($)','inputmode="decimal"')}
+   ${campo('sena','Seña $ por adelantado','inputmode="decimal"')}
+   <label class="check"><input type="checkbox" data-f="cobrado" ${p.cobrado?'checked':''}>Ya cobré el total del pedido</label>
    <label>Notas<textarea data-f="notas">${esc(p.notas)}</textarea></label></div>
   <div class="card" id="res"></div>
   <button class="main" style="width:100%">Guardar pedido</button>
@@ -238,7 +249,7 @@ function vForm(){
   const f = $('#f');
   f.oninput = e => {
     const el = e.target, d = el.dataset;
-    if (d.f) draft[d.f] = el.value;
+    if (d.f) draft[d.f] = el.type === 'checkbox' ? el.checked : el.value;
     else if (d.color !== undefined) draft.items[d.color].color = el.value;
     else if (d.t) { draft.items[d.i].cant[d.t] = el.value; pintarPrecios(); }
     else if (d.pu) draft.precios[d.pu] = el.value;
@@ -276,7 +287,9 @@ function resumen(){
   <dt>Costo del DTF</dt><dd>${plata(r.dtf)}</dd><dt>Envío de remeras</dt><dd>${plata(r.envRem)}</dd><dt>Envío del DTF</dt><dd>${plata(r.envDtf)}</dd><dt>Otros costos</dt><dd>${plata(r.otros)}</dd>
   <dt>Costo total</dt><dd><b>${plata(r.costo)}</b></dd><dt>Costo promedio por remera</dt><dd>${r.cant?plata(r.costo/r.cant):'—'}</dd>
   <dt>Precio de venta</dt><dd>${plata(r.venta)}</dd>
-  ${r.venta?`<dt>Ganancia bruta (venta − remeras − DTF)</dt><dd>${plata(r.bruta)}</dd><dt class="total">Ganancia final</dt><dd class="total ${r.neta<0?'bad':'good'}">${plata(r.neta)}</dd>`:''}</dl>
+  ${r.venta?`<dt>Ganancia bruta (venta − remeras − DTF)</dt><dd>${plata(r.bruta)}</dd><dt class="total">Ganancia final</dt><dd class="total ${r.neta<0?'bad':'good'}">${plata(r.neta)}</dd>`:''}
+  ${r.venta||r.sena?`<dt>Seña</dt><dd>${plata(r.sena)}</dd><dt>Cobrado</dt><dd>${plata(r.cobrado)}</dd><dt><b>Falta cobrar</b></dt><dd><b>${plata(r.saldo)}</b></dd>`:''}</dl>
+  ${r.venta && r.sena > r.venta?'<p class="warn">La seña es mayor que el precio de venta. Revisá los montos.</p>':''}
   ${r.faltan.length?`<p class="warn">Falta el costo de los talles: ${esc(r.faltan.join(', '))}</p>`:''}
   ${r.cant && !r.dtf?'<p class="warn">Todavía no cargaste el DTF.</p>':''}`;
 }
@@ -284,6 +297,9 @@ function guardar(){
   const p = structuredClone(draft), id = p.id; delete p.id;
   if (!p.nombre.trim()) return toast('Falta el nombre del cliente');
   if (!calcular(p).cant) return toast('Cargá la cantidad de al menos un talle');
+  const {venta, sena} = calcular(p);
+  if (venta && sena > venta) return toast('La seña no puede ser mayor que el precio de venta');
+  if (p.cobrado && !venta) return toast('Para marcarlo cobrado, cargá el precio de venta');
   p.clienteId = p.clienteId || uid();
   p.entregadoEl = p.estado === 'Entregado' ? (p.entregadoEl || hoy()) : '';
   store.set('clientes', p.clienteId, {nombre:p.nombre.trim(), tel:p.tel, empresa:p.empresa.trim(), telEmpresa:p.telEmpresa});
@@ -317,10 +333,15 @@ function vBalance(){
   const hechas = calc.filter(x => ['Listo','Entregado'].includes(x.p.estado));
   const gs = gastos.filter(g => en(g.fecha)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
   const gt = gs.reduce((s,g) => s + num(g.monto), 0), final = suma(ok,'neta') - gt;
+  const deben = calc.filter(x => x.r.saldo).sort((a,b) => (a.p.entrega||'9').localeCompare(b.p.entrega||'9'));
   const meses = [...new Set([...todos.flatMap(p=>[p.fechaPedido,p.entregadoEl]), ...gastos.map(g=>g.fecha), hoy()].filter(Boolean).map(f=>f.slice(0,7)))].sort().reverse();
   $('#view').innerHTML = `<h2>Balance</h2><label>Período<select id="mes"><option value="">Todo</option>${meses.map(m=>`<option value="${esc(m)}" ${m===mes?'selected':''}>${esc(m.split('-').reverse().join('/'))}</option>`).join('')}</select></label>
   <div class="tiles"><div class="card"><b>${tomados.length}</b>pedidos tomados</div><div class="card"><b>${entregados.length}</b>pedidos entregados</div>
   <div class="card"><b>${suma(calc,'cant')}</b>remeras pedidas</div><div class="card"><b>${suma(hechas,'cant')}</b>remeras hechas</div></div>
+  <div class="card"><h3>Cobros</h3><dl><dt>Ya cobrado (señas y pagos)</dt><dd class="good"><b>${plata(suma(calc,'cobrado'))}</b></dd>
+  <dt>Falta cobrar</dt><dd class="warn"><b>${plata(suma(calc,'saldo'))}</b></dd></dl>
+  ${deben.length?'<p class="soft" style="margin:14px 0 6px">Quién te debe (tocá para abrir el pedido)</p>':''}
+  ${deben.map(({p,r})=>`<button class="order row" style="display:flex;margin-top:6px" data-edit="${esc(p.id)}"><span>${esc(p.empresa || p.nombre)}<br><span class="soft">${esc(p.estado)}${r.sena?' · seña '+plata(r.sena):''}</span></span><b>${plata(r.saldo)}</b></button>`).join('')}</div>
   <div class="card"><dl><dt>Facturación</dt><dd>${plata(suma(ok,'venta'))}</dd><dt>Costo de remeras</dt><dd>− ${plata(suma(ok,'remeras'))}</dd><dt>Costo de DTF</dt><dd>− ${plata(suma(ok,'dtf'))}</dd>
   <dt><b>Ganancia bruta</b></dt><dd><b>${plata(suma(ok,'bruta'))}</b></dd><dt>Envíos de remeras</dt><dd>− ${plata(suma(ok,'envRem'))}</dd><dt>Envíos de DTF</dt><dd>− ${plata(suma(ok,'envDtf'))}</dd><dt>Otros costos de pedidos</dt><dd>− ${plata(suma(ok,'otros'))}</dd><dt>Gastos del negocio</dt><dd>− ${plata(gt)}</dd>
   <dt class="total">Ganancia final</dt><dd class="total ${final<0?'bad':'good'}">${plata(final)}</dd></dl>
